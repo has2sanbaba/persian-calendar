@@ -28,8 +28,8 @@ data class PrayerOccurrence(
     val unwrappedHours: Double,
     val calculationOffsetMillis: Int,
 ) {
-    /** Stable identity for delivery de-duplication and alarm metadata. */
-    val identity: String get() = "${prayer.name}:$calculationDay.value:$instantMillis"
+    /** Stable identity for delivery de-duplication across adjacent calculation days. */
+    val identity: String get() = "${prayer.name}:$instantMillis"
 }
 
 /**
@@ -50,6 +50,7 @@ data class PrayerTimeTable(
     val asrMethod: AsrMethod,
     val highLatitudesMethod: HighLatitudesMethod,
     val midnightMethod: MidnightMethod,
+    private val timeZone: TimeZone = TimeZone.getTimeZone(timeZoneId),
 ) {
     fun value(prayTime: PrayTime): Double = occurrences[prayTime]?.clock?.value ?: Double.NaN
 
@@ -62,6 +63,40 @@ data class PrayerTimeTable(
     val maghrib: Double get() = value(PrayTime.MAGHRIB)
     val isha: Double get() = value(PrayTime.ISHA)
     val midnight: Double get() = value(PrayTime.MIDNIGHT)
+
+    /** Calculate the same location and method for an adjacent civil calculation day. */
+    fun tableForDay(dayOffset: Int): PrayerTimeTable {
+        val civil = (calculationDay + dayOffset).toCivilDate()
+        val adjacentZone = (timeZone.clone() as? TimeZone) ?: timeZone
+        val date = GregorianCalendar(adjacentZone).apply {
+            clear()
+            set(civil.year, civil.month - 1, civil.dayOfMonth, 12, 0, 0)
+        }
+        return coordinates.calculatePrayTimes(
+            calendar = date,
+            calculationMethod = calculationMethod,
+            asrMethod = asrMethod,
+            highLatitudesMethod = highLatitudesMethod,
+            midnightMethod = midnightMethod,
+        )
+    }
+
+    private val nearbyTables: List<PrayerTimeTable> by lazy {
+        listOf(tableForDay(-1), tableForDay(1), tableForDay(2))
+    }
+
+    /** Earliest future occurrence among [prayers], including nearby civil calculation days. */
+    fun nextOccurrence(now: Long, prayers: Collection<PrayTime>): PrayerOccurrence? {
+        val allowed = prayers.toList()
+        if (allowed.isEmpty()) return null
+        return (occurrences.values + nearbyTables.flatMap { it.occurrences.values })
+            .asSequence()
+            .filter { it.prayer in allowed && it.instantMillis > now }
+            .minWithOrNull(
+                compareBy<PrayerOccurrence> { it.instantMillis }
+                    .thenBy { allowed.indexOf(it.prayer) },
+            )
+    }
 
     /** Identifies the calculation inputs used by an alarm, without logging coordinates. */
     fun calculationKey(): String = listOf(
@@ -144,6 +179,7 @@ internal fun calculatePrayerTimeTable(
         asrMethod = asrMethod,
         highLatitudesMethod = highLatitudesMethod,
         midnightMethod = midnightMethod,
+        timeZone = zone,
     )
 }
 

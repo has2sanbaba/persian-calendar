@@ -38,10 +38,31 @@ class PrayerReliabilityTests {
     }
 
     @Test
+    fun `adjacent tables retain fixed offsets and select the next occurrence`() {
+        val table = table(
+            coordinates = Coordinates(54.083333, 12.133333, 0.0),
+            date = calendar(SimpleTimeZone(2 * HOUR_MILLIS, "issue-450"), 2019, 6, 9),
+        )
+        val isha = table.occurrences.getValue(PrayTime.ISHA)
+        val next = table.nextOccurrence(isha.instantMillis - 1, listOf(PrayTime.FAJR, PrayTime.ISHA))
+
+        assertEquals(PrayTime.ISHA, next?.prayer)
+        assertEquals(isha.instantMillis, next?.instantMillis)
+        assertEquals(2 * HOUR_MILLIS, table.tableForDay(1).calculationOffsetMillis)
+        assertEquals(table.calculationDay + 1, table.tableForDay(1).calculationDay)
+
+        val followingFajr = table.nextOccurrence(isha.instantMillis + 1, listOf(PrayTime.FAJR))
+        assertEquals(PrayTime.FAJR, followingFajr?.prayer)
+        assertEquals(isha.occurrenceDay, followingFajr?.occurrenceDay)
+        assertEquals(isha.identity, isha.copy(calculationDay = isha.calculationDay + 1).identity)
+        assertNotEquals(isha.identity, isha.copy(instantMillis = isha.instantMillis + 1).identity)
+    }
+
+    @Test
     fun `Tehran and Mashhad match fixed reference calculations`() {
         val tehran = table(
             coordinates = Coordinates(35.68, 51.42, 0.0),
-            date = calendar(SimpleTimeZone(3.5 * HOUR_MILLIS.toInt(), "iran-test"), 2026, 6, 21),
+            date = calendar(SimpleTimeZone((3.5 * HOUR_MILLIS).toInt(), "iran-test"), 2026, 6, 21),
         )
         assertEquals(182, roundedMinutes(tehran.occurrences.getValue(PrayTime.FAJR).clock)) // 03:02
         assertEquals(726, roundedMinutes(tehran.occurrences.getValue(PrayTime.DHUHR).clock)) // 12:06
@@ -50,7 +71,7 @@ class PrayerReliabilityTests {
 
         val mashhad = table(
             coordinates = Coordinates(36.305729, 59.578370, 0.0),
-            date = calendar(SimpleTimeZone(3.5 * HOUR_MILLIS.toInt(), "iran-test"), 2026, 6, 21),
+            date = calendar(SimpleTimeZone((3.5 * HOUR_MILLIS).toInt(), "iran-test"), 2026, 6, 21),
         )
         assertEquals(146, roundedMinutes(mashhad.occurrences.getValue(PrayTime.FAJR).clock)) // 02:26
         assertEquals(693, roundedMinutes(mashhad.occurrences.getValue(PrayTime.DHUHR).clock)) // 11:33

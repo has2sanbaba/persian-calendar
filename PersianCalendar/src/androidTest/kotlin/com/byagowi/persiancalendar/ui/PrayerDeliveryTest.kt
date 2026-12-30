@@ -26,11 +26,19 @@ class PrayerDeliveryTest {
             assertEquals(false, claimOccurrence(state, state, first))
             assertEquals(true, claimOccurrence(state, state, occurrence(PrayTime.DHUHR)))
             assertEquals(
-                true,
+                false,
                 claimOccurrence(
                     state,
                     state,
                     occurrence(PrayTime.FAJR, day = Jdn(2460001L), instant = 1_000_000L),
+                ),
+            )
+            assertEquals(
+                true,
+                claimOccurrence(
+                    state,
+                    state,
+                    occurrence(PrayTime.FAJR, day = Jdn(2460001L), instant = 2_000_000L),
                 ),
             )
         } finally {

@@ -62,13 +62,13 @@ class ExactAlarmPolicyTests {
     }
 
     @Test
-    fun `access monitor reschedules only on a new grant`() {
+    fun `access monitor reschedules on grant and revocation`() {
         val monitor = ExactAlarmAccessMonitor(false)
         var reschedules = 0
         monitor.refresh(true) { reschedules++ }
         monitor.refresh(true) { reschedules++ }
         monitor.refresh(false) { reschedules++ }
         monitor.refresh(true) { reschedules++ }
-        assertEquals(2, reschedules)
+        assertEquals(3, reschedules)
     }
 }

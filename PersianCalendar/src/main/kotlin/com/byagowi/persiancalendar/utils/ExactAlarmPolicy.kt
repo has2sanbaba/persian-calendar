@@ -11,9 +11,9 @@ internal class ExactAlarmAccessMonitor(initialAccess: Boolean) {
     private var hadAccess = initialAccess
 
     fun refresh(hasAccess: Boolean, reschedule: () -> Unit) {
-        val newlyGranted = hasAccess && !hadAccess
+        val accessChanged = hasAccess != hadAccess
         hadAccess = hasAccess
-        if (newlyGranted) reschedule()
+        if (accessChanged) reschedule()
     }
 }
 

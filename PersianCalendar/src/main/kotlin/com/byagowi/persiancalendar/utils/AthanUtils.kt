@@ -89,6 +89,9 @@ fun startScheduledAthan(
     if (claimOccurrence(delivered, context.preferences, occurrence)) {
         startAthanBody(context, prayTime, table, occurrence)
     }
+    // A one-shot alarm is consumed when it fires. Arm the next occurrence immediately instead
+    // of waiting for the hourly update; duplicate deliveries still refresh the schedule.
+    runCatching { scheduleAlarms(context.applicationContext) }.onFailure(logException)
 }
 
 private fun startAthanBody(
@@ -213,7 +216,7 @@ fun scheduleAlarms(context: Context) {
     val scheduledSlots = mutableSetOf<String>()
     for ((prayer, candidate) in candidates) {
         val result = scheduleAlarm(context, manager, prayer, candidate)
-        if (result != null) scheduledSlots += prayer.ordinal.toString()
+        if (result?.mode != null) scheduledSlots += prayer.ordinal.toString()
         if (result == null || result.mode != ExactAlarmMode.EXACT || result.error != null) {
             Log.w(LOG_TAG, "Athan alarm is using an inexact fallback or needs retry")
             startWorker(context.applicationContext)

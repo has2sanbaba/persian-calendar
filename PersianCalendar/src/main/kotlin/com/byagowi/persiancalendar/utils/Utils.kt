@@ -8,7 +8,9 @@ import com.byagowi.persiancalendar.entities.PrayTime
 import com.byagowi.persiancalendar.global.asrMethod
 import com.byagowi.persiancalendar.global.calculationMethod
 import com.byagowi.persiancalendar.global.highLatitudesMethod
+import com.byagowi.persiancalendar.global.isForcedIranTimeEnabled
 import com.byagowi.persiancalendar.global.midnightMethod
+import com.byagowi.persiancalendar.IRAN_TIMEZONE_ID
 import com.byagowi.persiancalendar.shared.R
 import com.byagowi.persiancalendar.shared.generated.resources.Res
 import com.byagowi.persiancalendar.shared.generated.resources.eclipse_annular_solar
@@ -40,27 +42,44 @@ import io.github.persiancalendar.praytimes.CalculationMethod
 import io.github.persiancalendar.praytimes.Coordinates
 import io.github.persiancalendar.praytimes.HighLatitudesMethod
 import io.github.persiancalendar.praytimes.MidnightMethod
-import io.github.persiancalendar.praytimes.PrayTimes
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import java.util.GregorianCalendar
+import java.util.TimeZone
 import kotlin.math.abs
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 
 // .split() turns an empty string into an array with an empty string which is undesirable
 // for our use so this filter any non-empty string after split, its name rhymes with .filterNotNull
 fun String.splitFilterNotEmpty(delim: String) = this.split(delim).filter { it.isNotEmpty() }
 
-fun Coordinates.calculatePrayTimes(calendar: GregorianCalendar = GregorianCalendar()): PrayTimes =
-    calculatePrayTimes(
-        calendar = calendar,
+fun prayerTimeZone(): TimeZone = if (isForcedIranTimeEnabled) {
+    TimeZone.getTimeZone(IRAN_TIMEZONE_ID)
+} else TimeZone.getDefault()
+
+fun prayerTimeCalendar(): GregorianCalendar = GregorianCalendar(prayerTimeZone())
+
+fun Coordinates.calculatePrayTimes(calendar: GregorianCalendar = prayerTimeCalendar()): PrayerTimeTable {
+    val calculationCalendar = if (isForcedIranTimeEnabled && calendar.timeZone.id != IRAN_TIMEZONE_ID) {
+        // Callers commonly pass a calendar made for a JDN. Preserve its civil fields while
+        // applying the user-selected prayer zone, rather than shifting that JDN by a few hours.
+        GregorianCalendar(TimeZone.getTimeZone(IRAN_TIMEZONE_ID)).apply {
+            clear()
+            set(
+                calendar[GregorianCalendar.YEAR],
+                calendar[GregorianCalendar.MONTH],
+                calendar[GregorianCalendar.DAY_OF_MONTH],
+            )
+        }
+    } else calendar
+    return calculatePrayTimes(
+        calendar = calculationCalendar,
         calculationMethod = calculationMethod,
         asrMethod = asrMethod,
         highLatitudesMethod = highLatitudesMethod,
         midnightMethod = midnightMethod,
     )
+}
 
 @VisibleForTesting
 fun Coordinates.calculatePrayTimes(
@@ -69,16 +88,14 @@ fun Coordinates.calculatePrayTimes(
     asrMethod: AsrMethod,
     highLatitudesMethod: HighLatitudesMethod,
     midnightMethod: MidnightMethod,
-): PrayTimes {
-    val year = calendar[GregorianCalendar.YEAR]
-    val month = calendar[GregorianCalendar.MONTH] + 1
-    val day = calendar[GregorianCalendar.DAY_OF_MONTH]
-    val offset = calendar.prayTimeOffsetMillis().milliseconds / 1.hours
-    return PrayTimes(
-        calculationMethod, year, month, day, offset, this, asrMethod, highLatitudesMethod,
-        midnightMethod,
-    )
-}
+): PrayerTimeTable = calculatePrayerTimeTable(
+    date = calendar,
+    coordinates = this,
+    calculationMethod = calculationMethod,
+    asrMethod = asrMethod,
+    highLatitudesMethod = highLatitudesMethod,
+    midnightMethod = midnightMethod,
+)
 
 fun Coordinates.toObserver() = Observer(this.latitude, this.longitude, this.elevation)
 fun Coordinates.toEarthPosition() = EarthPosition(this.latitude, this.longitude)

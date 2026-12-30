@@ -46,7 +46,7 @@ import io.github.cosinekitty.astronomy.Time
 import io.github.cosinekitty.astronomy.eclipticGeoMoon
 import io.github.cosinekitty.astronomy.sunPosition
 import io.github.persiancalendar.praytimes.Coordinates
-import io.github.persiancalendar.praytimes.PrayTimes
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import java.util.GregorianCalendar
 import kotlin.math.PI
 import kotlin.math.cos
@@ -70,7 +70,7 @@ data class SunViewColors(
  */
 class SunViewDraw(
     resources: Resources,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     colors: SunViewColors,
     private val width: Int,
     private val height: Int,
@@ -250,7 +250,7 @@ class SunViewDraw(
 
 @Composable
 fun SunView(
-    prayTimes: PrayTimes,
+    prayTimes: PrayerTimeTable,
     sunViewColors: SunViewColors,
     now: Long,
     typeface: Typeface?,

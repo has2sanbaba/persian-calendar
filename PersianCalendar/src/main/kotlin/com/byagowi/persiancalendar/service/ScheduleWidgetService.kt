@@ -36,8 +36,6 @@ import com.byagowi.persiancalendar.utils.eventKey
 import com.byagowi.persiancalendar.utils.getEnabledAlarms
 import com.byagowi.persiancalendar.utils.jdnActionKey
 import com.byagowi.persiancalendar.utils.monthName
-import com.byagowi.persiancalendar.utils.prayTimeInMillis
-import com.byagowi.persiancalendar.utils.prayTimeOffsetMillis
 import com.byagowi.persiancalendar.utils.readTwoWeekDeviceEvents
 import com.byagowi.persiancalendar.utils.withOccurrence
 import io.github.persiancalendar.calendar.AbstractDate
@@ -281,12 +279,9 @@ private class EventsViewFactory(
         val now = date.timeInMillis
         repeat(2) {
             val times = location.calculatePrayTimes(date)
-            val offset = date.prayTimeOffsetMillis()
             val next = enabledAlarms.mapNotNull { prayer ->
-                val clock = times[prayer]
-                if (!clock.value.isFinite()) return@mapNotNull null
-                val instant = prayTimeInMillis(date, clock, offset)
-                if (instant > now) prayer to instant else null
+                val occurrence = times.occurrences[prayer] ?: return@mapNotNull null
+                if (occurrence.instantMillis > now) prayer to occurrence.instantMillis else null
             }.minByOrNull { it.second }?.first
             if (next != null) {
                 val title =

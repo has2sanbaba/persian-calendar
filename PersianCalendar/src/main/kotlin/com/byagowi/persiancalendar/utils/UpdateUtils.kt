@@ -144,7 +144,6 @@ import com.byagowi.persiancalendar.ui.utils.isRtl
 import com.byagowi.persiancalendar.ui.utils.isSystemInDarkTheme
 import io.github.persiancalendar.calendar.AbstractDate
 import io.github.persiancalendar.praytimes.Coordinates
-import io.github.persiancalendar.praytimes.PrayTimes
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -312,7 +311,7 @@ private fun performUpdate(context: Context, updateDate: Boolean) {
 
 fun getOwghat(
     context: Context,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     clock: Clock,
 ): String {
     return prayTimes?.getNextPrayTime(clock)?.let {
@@ -372,7 +371,7 @@ private fun updateLauncherIcon(date: AbstractDate, context: Context) {
     }
 }
 
-private fun PrayTimes.getNextPrayTime(clock: Clock): PrayTime {
+private fun PrayerTimeTable.getNextPrayTime(clock: Clock): PrayTime {
     val isJafari = calculationMethod.isJafari
     val times = if (isJafari) PrayTime.jafariImportantTimes else PrayTime.nonJafariImportantTimes
     return times.firstOrNull { this[it] > clock } ?: PrayTime.FAJR
@@ -1283,7 +1282,7 @@ fun create2x2RemoteViews(
     date: AbstractDate,
     widgetTitle: String,
     otherCalendarsDates: String?,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     clock: Clock,
     preferences: SharedPreferences,
     widgetId: Int,
@@ -1380,7 +1379,7 @@ fun create4x2RemoteViews(
     jdn: Jdn,
     date: AbstractDate,
     clock: Clock,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     preferences: SharedPreferences,
     widgetId: Int,
 ): RemoteViews {
@@ -1606,7 +1605,7 @@ fun createWeekViewRemoteViews(
 private fun SharedPreferences.getWidgetTextScale(widgetId: Int): Float =
     getFloat(PREF_WIDGET_TEXT_SCALE + widgetId, DEFAULT_WIDGET_TEXT_SCALE)
 
-private fun timesToShow(clock: Clock, prayTimes: PrayTimes): List<PrayTime> {
+private fun timesToShow(clock: Clock, prayTimes: PrayerTimeTable): List<PrayTime> {
     return if (calculationMethod.isJafari) {
         if (clock.value in prayTimes.dhuhr..prayTimes.isha) {
             PrayTime.timesBetweenDhuhrAndIshaForJafari
@@ -1646,7 +1645,7 @@ private var latestPostedNotification: NotificationData? = null
 
 private fun updateNotification(
     context: Context, title: String, otherCalendarsDates: String?, jdn: Jdn, date: AbstractDate,
-    prayTimes: PrayTimes?, clock: Clock,
+    prayTimes: PrayerTimeTable?, clock: Clock,
 ) {
     if (!isNotifyDate) {
         val notificationManager = context.getSystemService<NotificationManager>()
@@ -1708,7 +1707,7 @@ private data class NotificationData(
     private val jdn: Jdn,
     private val date: AbstractDate,
     private val owghat: String,
-    private val prayTimes: PrayTimes?,
+    private val prayTimes: PrayerTimeTable?,
     private val nextPrayTime: PrayTime?,
     private val timesToShow: List<PrayTime>?,
     private val isRtl: Boolean,

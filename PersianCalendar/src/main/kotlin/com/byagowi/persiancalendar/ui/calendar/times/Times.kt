@@ -34,14 +34,14 @@ import com.byagowi.persiancalendar.ui.utils.appBoundsTransform
 import com.byagowi.persiancalendar.ui.utils.isLandscape
 import com.byagowi.persiancalendar.utils.getEnabledAlarms
 import com.byagowi.persiancalendar.utils.toGregorianCalendar
-import io.github.persiancalendar.praytimes.PrayTimes
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import org.jetbrains.compose.resources.stringResource
 import java.util.Date
 
 @Composable
 fun SharedTransitionScope.Times(
     isExpanded: Boolean,
-    prayTimes: PrayTimes,
+    prayTimes: PrayerTimeTable,
     now: Long,
     isToday: Boolean,
     modifier: Modifier = Modifier,
@@ -103,7 +103,7 @@ fun SharedTransitionScope.Times(
     }
 }
 
-private fun PrayTimes.getNextTime(
+private fun PrayerTimeTable.getNextTime(
     now: Long, timeIds: List<PrayTime>, isExpanded: Boolean, isJafari: Boolean,
 ): PrayTime {
     val clock = Clock(Date(now).toGregorianCalendar())

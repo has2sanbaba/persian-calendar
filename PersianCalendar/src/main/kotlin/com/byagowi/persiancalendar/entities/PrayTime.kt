@@ -13,8 +13,8 @@ import com.byagowi.persiancalendar.shared.generated.resources.sunrise
 import com.byagowi.persiancalendar.shared.generated.resources.sunset
 import com.byagowi.persiancalendar.ui.icons.material.filled.brightness4Icon
 import com.byagowi.persiancalendar.ui.icons.material.filled.brightness7Icon
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import io.github.persiancalendar.praytimes.MidnightMethod
-import io.github.persiancalendar.praytimes.PrayTimes
 import org.jetbrains.compose.resources.StringResource
 
 enum class PrayTime(val stringRes: StringResource, val tint: Color = Color.Gray) {
@@ -90,19 +90,6 @@ enum class PrayTime(val stringRes: StringResource, val tint: Color = Color.Gray)
         val timesNotBetweenDhuhrAndIshaForJafari = listOf(FAJR, SUNRISE, DHUHR, MAGHRIB, MIDNIGHT)
         val timesBetweenDhuhrAndIshaForJafari = listOf(FAJR, DHUHR, SUNSET, MAGHRIB, MIDNIGHT)
 
-        operator fun PrayTimes.get(prayTime: PrayTime): Clock {
-            val value = when (prayTime) {
-                IMSAK -> imsak
-                FAJR -> fajr
-                SUNRISE -> sunrise
-                DHUHR -> dhuhr
-                ASR -> asr
-                SUNSET -> sunset
-                MAGHRIB -> maghrib
-                ISHA -> isha
-                MIDNIGHT -> midnight
-            }
-            return Clock(value)
-        }
+        operator fun PrayerTimeTable.get(prayTime: PrayTime): Clock = Clock(value(prayTime))
     }
 }

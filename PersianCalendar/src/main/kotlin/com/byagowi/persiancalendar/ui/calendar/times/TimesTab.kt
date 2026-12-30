@@ -57,7 +57,7 @@ import com.byagowi.persiancalendar.utils.calculatePrayTimes
 import com.byagowi.persiancalendar.utils.preferences
 import com.byagowi.persiancalendar.utils.titleStringRes
 import io.github.persiancalendar.praytimes.Coordinates
-import io.github.persiancalendar.praytimes.PrayTimes
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -165,7 +165,7 @@ fun SharedTransitionScope.TimesTab(
 @Composable
 private fun SharedTransitionScope.AstronomicalOverview(
     selectedDay: Jdn,
-    prayTimes: PrayTimes,
+    prayTimes: PrayerTimeTable,
     now: Long,
     isToday: Boolean,
     modifier: Modifier = Modifier,

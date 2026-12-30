@@ -77,8 +77,12 @@ import androidx.compose.ui.unit.sp
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER
+import com.byagowi.persiancalendar.KEY_EXTRA_TEST_ALARM
 import com.byagowi.persiancalendar.R
 import com.byagowi.persiancalendar.entities.Jdn
+import com.byagowi.persiancalendar.entities.PrayTime
 import com.byagowi.persiancalendar.entities.today
 import com.byagowi.persiancalendar.global.isBoldFont
 import com.byagowi.persiancalendar.global.language
@@ -358,9 +362,15 @@ fun ScheduleAlarm(
                 onClick = {
                     onDismissRequest()
                     seconds.toIntOrNull()?.let { value ->
-                        val alarmWorker = OneTimeWorkRequestBuilder<AlarmWorker>().setInitialDelay(
-                            value.seconds.inWholeMilliseconds, TimeUnit.MILLISECONDS,
-                        ).build()
+                        val alarmWorker = OneTimeWorkRequestBuilder<AlarmWorker>()
+                            .setInitialDelay(value.seconds.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                            .setInputData(
+                                workDataOf(
+                                    KEY_EXTRA_TEST_ALARM to true,
+                                    KEY_EXTRA_PRAYER to PrayTime.FAJR.name,
+                                ),
+                            )
+                            .build()
                         WorkManager.getInstance(context).beginUniqueWork(
                             "TestAlarm", ExistingWorkPolicy.REPLACE, alarmWorker,
                         ).enqueue()

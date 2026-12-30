@@ -10,7 +10,9 @@ import com.byagowi.persiancalendar.BROADCAST_ALARM
 import com.byagowi.persiancalendar.BROADCAST_RESTART_APP
 import com.byagowi.persiancalendar.BROADCAST_UPDATE_APP
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER
+import com.byagowi.persiancalendar.KEY_EXTRA_CALCULATION_KEY
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_DAY
+import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_INSTANT
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_TIME
 import com.byagowi.persiancalendar.MONTH_NEXT_COMMAND
 import com.byagowi.persiancalendar.MONTH_PREV_COMMAND
@@ -22,7 +24,7 @@ import com.byagowi.persiancalendar.utils.debugLog
 import com.byagowi.persiancalendar.utils.logException
 import com.byagowi.persiancalendar.utils.rescheduleAlarmsWithExactAccess
 import com.byagowi.persiancalendar.utils.showUnsupportedActionToast
-import com.byagowi.persiancalendar.utils.startAthan
+import com.byagowi.persiancalendar.utils.startScheduledAthan
 import com.byagowi.persiancalendar.utils.startWorker
 import com.byagowi.persiancalendar.utils.update
 import com.byagowi.persiancalendar.utils.updateMonthWidget
@@ -33,14 +35,21 @@ class BroadcastReceivers : BroadcastReceiver() {
         context ?: return
         when (val action = intent?.action ?: return) {
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
             TelephonyManager.ACTION_PHONE_STATE_CHANGED,
             BROADCAST_RESTART_APP,
-                -> startWorker(context)
+                -> {
+                runCatching { startWorker(context) }.onFailure(logException)
+                finishAfter(update(context, true))
+            }
 
             Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_SCREEN_ON,
             BROADCAST_UPDATE_APP,
-                -> finishAfter(update(context, true))
+                -> {
+                runCatching { startWorker(context) }.onFailure(logException)
+                finishAfter(update(context, true))
+            }
 
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
                 rescheduleAlarmsWithExactAccess(context)
@@ -53,10 +62,15 @@ class BroadcastReceivers : BroadcastReceiver() {
             BROADCAST_ALARM -> {
                 val key = PrayTime.fromName(intent.getStringExtra(KEY_EXTRA_PRAYER)) ?: return
                 val intendedTime = intent.getLongExtra(KEY_EXTRA_PRAYER_TIME, 0).takeIf { it != 0L }
+                val prayerInstant =
+                    intent.getLongExtra(KEY_EXTRA_PRAYER_INSTANT, 0).takeIf { it != 0L }
+                val calculationKey = intent.getStringExtra(KEY_EXTRA_CALCULATION_KEY)
                 debugLog("Alarms: AlarmManager for $key")
                 val prayerDay =
                     intent.getLongExtra(KEY_EXTRA_PRAYER_DAY, 0L).takeIf { it != 0L }?.let(::Jdn)
-                startAthan(context, key, intendedTime, prayerDay)
+                startScheduledAthan(
+                    context, key, intendedTime, prayerDay, prayerInstant, calculationKey,
+                )
             }
 
             else -> {

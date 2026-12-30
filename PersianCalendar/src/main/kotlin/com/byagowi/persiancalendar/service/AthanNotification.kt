@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
+import com.byagowi.persiancalendar.ATHAN_NOTIFICATION_BASE_ID
 import com.byagowi.persiancalendar.DEFAULT_ATHAN_CHANNEL_ID
 import com.byagowi.persiancalendar.PREF_ATHAN_CHANNEL_ID
 import com.byagowi.persiancalendar.PREF_ATHAN_GAP
@@ -22,15 +23,15 @@ import com.byagowi.persiancalendar.entities.PrayTime.Companion.get
 import com.byagowi.persiancalendar.global.athanVibration
 import com.byagowi.persiancalendar.global.calculationMethod
 import com.byagowi.persiancalendar.global.cityName
-import com.byagowi.persiancalendar.global.coordinates
 import com.byagowi.persiancalendar.global.numeral
 import com.byagowi.persiancalendar.global.spacedComma
 import com.byagowi.persiancalendar.ui.icons.material.filled.brightness4Icon
 import com.byagowi.persiancalendar.ui.icons.material.filled.brightness7Icon
+import com.byagowi.persiancalendar.utils.PrayerOccurrence
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import com.byagowi.persiancalendar.utils.applyAppLanguage
-import com.byagowi.persiancalendar.utils.calculatePrayTimes
 import com.byagowi.persiancalendar.utils.debugLog
-import com.byagowi.persiancalendar.utils.getAthanUri
+import com.byagowi.persiancalendar.utils.getPlayableAthanUri
 import com.byagowi.persiancalendar.utils.logException
 import com.byagowi.persiancalendar.utils.preferences
 import com.byagowi.persiancalendar.utils.setDirection
@@ -39,50 +40,28 @@ import com.byagowi.persiancalendar.utils.validAthanGap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-fun startAthanNotification(context: Context, prayTime: PrayTime) {
+fun startAthanNotification(
+    context: Context,
+    prayTime: PrayTime,
+    prayTimes: PrayerTimeTable? = null,
+    occurrence: PrayerOccurrence? = null,
+) {
     debugLog("Alarms: startAthanNotification for $prayTime")
     applyAppLanguage(context)
 
-    val notificationId = currentChannelId(context)
-    val notificationChannelId = "$notificationId"
-
+    val notificationId = ATHAN_NOTIFICATION_BASE_ID + prayTime.ordinal
+    val notificationChannelId = currentChannelId(context).toString()
     val notificationManager = context.getSystemService<NotificationManager>() ?: return
-
-    val soundUri = getAthanUri(context)
+    val soundUri = getPlayableAthanUri(context)
     runCatching {
-        // ensure custom reminder sounds play well
+        // Ensure a custom reminder sound can be read by the system notification service.
         context.grantUriPermission(
             "com.android.systemui", soundUri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
         )
     }.onFailure(logException)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val notificationChannel = NotificationChannel(
-            notificationChannelId,
-            context.getString(
-                com.byagowi.persiancalendar.shared.R.string.athan,
-            ),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).also {
-            it.description = context.getString(
-                com.byagowi.persiancalendar.shared.R.string.athan,
-            )
-            it.enableLights(true)
-            it.lightColor = Color.GREEN
-            if (athanVibration) it.vibrationPattern = LongArray(2) { 500 }
-            it.enableVibration(athanVibration)
-            it.setBypassDnd(prayTime.isBypassDnd)
-            it.setSound(
-                soundUri,
-                AudioAttributes.Builder().also {
-                    it.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    it.setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    it.setLegacyStreamType(AudioManager.STREAM_NOTIFICATION)
-                    it.setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
-                }.build(),
-            )
-        }
-        notificationManager.createNotificationChannel(notificationChannel)
+        ensureAthanChannel(context, notificationManager, notificationChannelId, soundUri)
     }
 
     val prayTimeName = context.getString(prayTime.stringResId).let {
@@ -109,34 +88,30 @@ fun startAthanNotification(context: Context, prayTime: PrayTime) {
         )
     }"
 
-    val prayTimes = coordinates?.calculatePrayTimes()
-    val isJafari = calculationMethod.isJafari
-    val subtitle = prayTime.upcomingTimes(isJafari).joinToString(" - ") {
-        "${context.getString(it.stringResId)}: ${prayTimes?.get(it)?.toFormattedString().orEmpty()}"
-    }
+    // Use the same calculation snapshot that authorized this occurrence. Never recalculate a
+    // different day/location while constructing the notification.
+    val isJafari = prayTimes?.calculationMethod?.isJafari ?: calculationMethod.isJafari
+    val subtitle = prayTimes?.let { table ->
+        prayTime.upcomingTimes(isJafari).joinToString(" - ") {
+            "${context.getString(it.stringResId)}: ${table[it].toFormattedString()}"
+        }
+    }.orEmpty()
 
     val notificationBuilder = NotificationCompat.Builder(context, notificationChannelId)
-    notificationBuilder.setAutoCancel(true).setWhen(System.currentTimeMillis()).setSmallIcon(
-        when (prayTime.imageVector) {
-            brightness7Icon -> com.byagowi.persiancalendar.shared.R.drawable.brightness7
-            brightness4Icon -> com.byagowi.persiancalendar.shared.R.drawable.brightness4
-            else -> com.byagowi.persiancalendar.shared.R.drawable.brightness4
-        },
-    ).setContentTitle(title).setContentText(subtitle)
+    notificationBuilder.setAutoCancel(true)
+        .setWhen(occurrence?.instantMillis ?: System.currentTimeMillis())
+        .setSmallIcon(
+            when (prayTime.imageVector) {
+                brightness7Icon -> com.byagowi.persiancalendar.shared.R.drawable.brightness7
+                brightness4Icon -> com.byagowi.persiancalendar.shared.R.drawable.brightness4
+                else -> com.byagowi.persiancalendar.shared.R.drawable.brightness4
+            },
+        )
+        .setContentTitle(title).setContentText(subtitle)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-//        .setContentIntent(
-//            PendingIntent.getActivity(
-//                context, 0,
-//                Intent(context, AthanActivity::class.java)
-//                    .setAction(CANCEL_ATHAN_NOTIFICATION)
-//                    .putExtra(KEY_EXTRA_PRAYER, prayTime)
-//                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-//                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-//            ),
-//        )
 
     notificationBuilder.priority = NotificationCompat.PRIORITY_MAX
-    notificationBuilder.setSound(soundUri, AudioManager.STREAM_NOTIFICATION)
+    notificationBuilder.setSound(soundUri, AudioManager.STREAM_ALARM)
     notificationBuilder.setCategory(NotificationCompat.CATEGORY_ALARM)
 
     val cv = RemoteViews(context.packageName, R.layout.custom_notification)
@@ -150,30 +125,72 @@ fun startAthanNotification(context: Context, prayTime: PrayTime) {
 
     notificationBuilder.setCustomContentView(cv)
         .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-
     notificationManager.notify(notificationId, notificationBuilder.build())
-
-//    Handler(Looper.getMainLooper()).postDelayed(6.minutes.inWholeMilliseconds) {
-//        notificationManager?.cancel(notificationId)
-//    }
 }
+
+private fun ensureAthanChannel(
+    context: Context,
+    manager: NotificationManager,
+    channelId: String,
+    soundUri: android.net.Uri,
+) {
+    val previous = manager.getNotificationChannel(channelId)
+        ?: manager.getNotificationChannel((channelId.toInt() - 1).toString())
+    if (previous != null && previous.id == channelId &&
+        previous.audioAttributes?.usage == AudioAttributes.USAGE_ALARM
+    ) {
+        // Android channel values are user-controlled after creation. Do not delete or reset them.
+        return
+    }
+    val channel = NotificationChannel(
+        channelId,
+        context.getString(com.byagowi.persiancalendar.shared.R.string.athan),
+        NotificationManager.IMPORTANCE_HIGH,
+    ).also {
+        it.description = context.getString(com.byagowi.persiancalendar.shared.R.string.athan)
+        if (previous != null) {
+            it.importance = previous.importance
+            it.description = previous.description
+            it.enableVibration(previous.canVibrate())
+            it.vibrationPattern = previous.vibrationPattern
+            it.enableLights(previous.canShowLights())
+            it.lightColor = previous.lightColor
+        } else {
+            it.enableLights(true)
+            it.lightColor = Color.GREEN
+            if (athanVibration) it.vibrationPattern = LongArray(2) { 500 }
+            it.enableVibration(athanVibration)
+        }
+        // Athan must not request a DND bypass on the user's behalf.
+        it.setBypassDnd(false)
+        it.setSound(soundUri, athanAudioAttributes())
+    }
+    manager.createNotificationChannel(channel)
+}
+
+private fun athanAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+    .setUsage(AudioAttributes.USAGE_ALARM)
+    .setLegacyStreamType(AudioManager.STREAM_ALARM)
+    .build()
 
 fun invalidateAthanChannel(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val current = context.preferences.getInt(PREF_ATHAN_CHANNEL_ID, DEFAULT_ATHAN_CHANNEL_ID)
-    context.getSystemService<NotificationManager>()?.deleteNotificationChannel("$current")
+    // Keep the old channel: deleting it discards the user's channel settings and notifications.
     context.preferences.edit { putInt(PREF_ATHAN_CHANNEL_ID, current + 1) }
 }
 
-private fun currentChannelId(context: Context): Int {
+internal fun currentChannelId(context: Context): Int {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return DEFAULT_ATHAN_CHANNEL_ID
     val preferences = context.preferences
-    return if (PREF_ATHAN_CHANNEL_ID !in preferences) {
-        context.getSystemService<NotificationManager>()?.let { nm ->
-            // Just clean up historical ids along the way
-            (3000..3003).forEach { nm.deleteNotificationChannel("$it") }
-        }
-        context.preferences.edit { putInt(PREF_ATHAN_CHANNEL_ID, DEFAULT_ATHAN_CHANNEL_ID) }
-        DEFAULT_ATHAN_CHANNEL_ID
-    } else context.preferences.getInt(PREF_ATHAN_CHANNEL_ID, DEFAULT_ATHAN_CHANNEL_ID)
+    var current = preferences.getInt(PREF_ATHAN_CHANNEL_ID, DEFAULT_ATHAN_CHANNEL_ID)
+    val manager = context.getSystemService<NotificationManager>()
+    val existing = manager?.getNotificationChannel(current.toString())
+    if (existing != null && existing.audioAttributes?.usage != AudioAttributes.USAGE_ALARM) {
+        // Migrate legacy notification-stream channels without deleting the old channel.
+        current += 1
+        preferences.edit { putInt(PREF_ATHAN_CHANNEL_ID, current) }
+    }
+    return current
 }

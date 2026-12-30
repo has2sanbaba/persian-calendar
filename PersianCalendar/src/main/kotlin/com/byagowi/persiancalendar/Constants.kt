@@ -131,6 +131,7 @@ const val DEFAULT_WIDGET_TEXT_SCALE = 1f
 const val DEFAULT_TRUE_NORTH_IN_COMPASS = true
 
 const val ALARMS_BASE_ID = 2000
+const val ATHAN_NOTIFICATION_BASE_ID = 4000
 const val THREE_HOURS_INEXACT_ALARM_CODE = 500
 
 const val BROADCAST_ALARM = "BROADCAST_ALARM"
@@ -143,6 +144,9 @@ const val BROADCAST_UPDATE_APP = "BROADCAST_UPDATE_APP"
 const val KEY_EXTRA_PRAYER = "prayer_name"
 const val KEY_EXTRA_PRAYER_DAY = "prayer_day"
 const val KEY_EXTRA_PRAYER_TIME = "prayer_time"
+const val KEY_EXTRA_PRAYER_INSTANT = "prayer_instant"
+const val KEY_EXTRA_CALCULATION_KEY = "calculation_key"
+const val KEY_EXTRA_TEST_ALARM = "test_alarm"
 
 const val NBSP = "\u00A0"
 

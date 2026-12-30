@@ -59,6 +59,33 @@ class PrayerReliabilityTests {
     }
 
     @Test
+    fun `next occurrence uses absolute time when wrapped clocks coincide`() {
+        val table = table(
+            coordinates = Coordinates(54.083333, 12.133333, 0.0),
+            date = calendar(SimpleTimeZone(2 * HOUR_MILLIS, "issue-450"), 2019, 6, 9),
+        )
+        val isha = table.occurrences.getValue(PrayTime.ISHA)
+        val beforeIsha = checkNotNull(table.instantForClock(Clock(23.0)))
+
+        val next = table.nextOccurrence(beforeIsha, listOf(PrayTime.FAJR, PrayTime.ISHA))
+
+        assertEquals(PrayTime.ISHA, next?.prayer)
+        assertEquals(isha.instantMillis, next?.instantMillis)
+        assertEquals(
+            table.occurrences.getValue(PrayTime.FAJR).instantMillis,
+            table.instantForClock(table.occurrences.getValue(PrayTime.FAJR).clock),
+        )
+
+        val currentTable = table.tableForDay(1)
+        val nextFromCurrentTable = currentTable.nextOccurrence(
+            isha.instantMillis - 1,
+            listOf(PrayTime.FAJR, PrayTime.ISHA),
+        )
+        assertEquals(PrayTime.ISHA, nextFromCurrentTable?.prayer)
+        assertEquals(isha.instantMillis, nextFromCurrentTable?.instantMillis)
+    }
+
+    @Test
     fun `Tehran and Mashhad match fixed reference calculations`() {
         val tehran = table(
             coordinates = Coordinates(35.68, 51.42, 0.0),

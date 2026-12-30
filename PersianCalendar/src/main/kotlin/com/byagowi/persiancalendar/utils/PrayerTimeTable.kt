@@ -54,6 +54,16 @@ data class PrayerTimeTable(
 ) {
     fun value(prayTime: PrayTime): Double = occurrences[prayTime]?.clock?.value ?: Double.NaN
 
+    /** Interpret a wall clock on this table's calculation date in the engine's fixed offset. */
+    fun instantForClock(clock: Clock): Long? {
+        val civil = calculationDay.toCivilDate()
+        val date = GregorianCalendar(timeZone).apply {
+            clear()
+            set(civil.year, civil.month - 1, civil.dayOfMonth, 12, 0, 0)
+        }
+        return instantFor(date, calculationOffsetMillis, clock.value)
+    }
+
     val imsak: Double get() = value(PrayTime.IMSAK)
     val fajr: Double get() = value(PrayTime.FAJR)
     val sunrise: Double get() = value(PrayTime.SUNRISE)

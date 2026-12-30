@@ -13,7 +13,6 @@ import com.byagowi.persiancalendar.R
 import com.byagowi.persiancalendar.entities.CalendarEvent
 import com.byagowi.persiancalendar.entities.Jdn
 import com.byagowi.persiancalendar.entities.PrayTime
-import com.byagowi.persiancalendar.entities.PrayTime.Companion.get
 import com.byagowi.persiancalendar.entities.shortTitle
 import com.byagowi.persiancalendar.entities.today
 import com.byagowi.persiancalendar.global.coordinates
@@ -39,7 +38,6 @@ import com.byagowi.persiancalendar.utils.monthName
 import com.byagowi.persiancalendar.utils.readTwoWeekDeviceEvents
 import com.byagowi.persiancalendar.utils.withOccurrence
 import io.github.persiancalendar.calendar.AbstractDate
-import java.util.GregorianCalendar
 
 class ScheduleWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
@@ -275,21 +273,10 @@ private class EventsViewFactory(
     private fun getNextEnabledTime(enabledAlarms: Set<PrayTime>): NextTime? {
         if (enabledAlarms.isEmpty()) return null
         val location = coordinates ?: return null
-        val date = GregorianCalendar()
-        val now = date.timeInMillis
-        repeat(2) {
-            val times = location.calculatePrayTimes(date)
-            val next = enabledAlarms.mapNotNull { prayer ->
-                val occurrence = times.occurrences[prayer] ?: return@mapNotNull null
-                if (occurrence.instantMillis > now) prayer to occurrence.instantMillis else null
-            }.minByOrNull { it.second }?.first
-            if (next != null) {
-                val title =
-                    prayTimesTitles[next].orEmpty() + spacedColon + times[next].toFormattedString()
-                return NextTime(title, next.tint.toArgb())
-            }
-            date.add(GregorianCalendar.DAY_OF_MONTH, 1)
-        }
-        return null
+        val times = location.calculatePrayTimes()
+        val next = times.nextOccurrence(System.currentTimeMillis(), enabledAlarms) ?: return null
+        val title = prayTimesTitles[next.prayer].orEmpty() + spacedColon +
+            next.clock.toFormattedString()
+        return NextTime(title, next.prayer.tint.toArgb())
     }
 }

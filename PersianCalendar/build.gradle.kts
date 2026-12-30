@@ -10,6 +10,12 @@ val buildRevision = providers.gradleProperty("buildRevision")
     .orElse(providers.of(io.github.persiancalendar.gradle.GitInfoValueSource::class) {})
     .map { it.replace('/', '-') }
 
+// Release signing is deliberately fail-closed. CI supplies these values only to the release job.
+val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+
 android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
@@ -21,7 +27,7 @@ android {
     namespace = "com.byagowi.persiancalendar"
 
     defaultConfig {
-        applicationId = "com.byagowi.persiancalendar"
+        applicationId = "com.has2sanbaba.persiancalendar"
         minSdk { version = release(24) }
         targetSdk { version = release(37) }
         versionCode = 1020
@@ -67,6 +73,13 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        create("release") {
+            storeFile = releaseKeystorePath?.let { rootProject.file(it) }
+                ?: rootProject.file("build/release-keystore-required")
+            storePassword = releaseKeystorePassword.orEmpty()
+            keyAlias = releaseKeyAlias.orEmpty()
+            keyPassword = releaseKeyPassword.orEmpty()
+        }
     }
 
     buildTypes {
@@ -86,6 +99,7 @@ android {
         }
 
         release {
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
             }

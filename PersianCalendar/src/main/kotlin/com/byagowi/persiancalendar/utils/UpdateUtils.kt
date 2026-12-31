@@ -144,7 +144,6 @@ import com.byagowi.persiancalendar.ui.utils.isRtl
 import com.byagowi.persiancalendar.ui.utils.isSystemInDarkTheme
 import io.github.persiancalendar.calendar.AbstractDate
 import io.github.persiancalendar.praytimes.Coordinates
-import io.github.persiancalendar.praytimes.PrayTimes
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -276,12 +275,12 @@ private fun performUpdate(context: Context, updateDate: Boolean) {
         updateFromRemoteViews<Widget2x2>(context, now) { size, widgetId ->
             create2x2RemoteViews(
                 context, size, jdn, date, widgetTitle, subtitle, prayTimes, clock,
-                preferences, widgetId,
+                preferences, widgetId, now,
             )
         }
         updateFromRemoteViews<Widget4x2>(context, now) { size, widgetId ->
             create4x2RemoteViews(
-                context, size, jdn, date, clock, prayTimes, preferences, widgetId,
+                context, size, jdn, date, clock, prayTimes, preferences, widgetId, now,
             )
         }
         updateFromRemoteViews<WidgetSunView>(context, now) { size, _ ->
@@ -307,19 +306,27 @@ private fun performUpdate(context: Context, updateDate: Boolean) {
         }
     }
 
-    updateNotification(context, title, subtitle, jdn, date, prayTimes, clock)
+    updateNotification(context, title, subtitle, jdn, date, prayTimes, clock, now)
 }
 
 fun getOwghat(
     context: Context,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     clock: Clock,
+    now: Long = prayTimes?.instantForClock(clock) ?: System.currentTimeMillis(),
 ): String {
-    return prayTimes?.getNextPrayTime(clock)?.let {
+    // Keep the clock parameter for source compatibility. Prayer selection itself must use
+    // absolute occurrences: wrapped Isha/Fajr clocks can share a value on different civil days.
+    val next = prayTimes?.let { table ->
+        val isJafari = table.calculationMethod.isJafari
+        val times = if (isJafari) PrayTime.jafariImportantTimes else PrayTime.nonJafariImportantTimes
+        table.nextOccurrence(now, times)
+    } ?: prayTimes?.occurrences?.get(PrayTime.FAJR)
+    return next?.let { occurrence ->
         buildString {
-            append(context.getString(it.stringResId))
+            append(context.getString(occurrence.prayer.stringResId))
             append(": ")
-            append(prayTimes[it].toFormattedString())
+            append(occurrence.clock.toFormattedString())
             if (OWGHAT_LOCATION_KEY in whatToShowOnWidgets) {
                 cityName?.also { append(" ($it)") }
             }
@@ -370,12 +377,6 @@ private fun updateLauncherIcon(date: AbstractDate, context: Context) {
     ) else actions.forEach { [name, newState] ->
         pm.setComponentEnabledSetting(name, newState, flags)
     }
-}
-
-private fun PrayTimes.getNextPrayTime(clock: Clock): PrayTime {
-    val isJafari = calculationMethod.isJafari
-    val times = if (isJafari) PrayTime.jafariImportantTimes else PrayTime.nonJafariImportantTimes
-    return times.firstOrNull { this[it] > clock } ?: PrayTime.FAJR
 }
 
 fun AppWidgetManager.getWidgetSize(resources: Resources, widgetId: Int): DpSize? {
@@ -1283,10 +1284,11 @@ fun create2x2RemoteViews(
     date: AbstractDate,
     widgetTitle: String,
     otherCalendarsDates: String?,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     clock: Clock,
     preferences: SharedPreferences,
     widgetId: Int,
+    now: Long = prayTimes?.instantForClock(clock) ?: System.currentTimeMillis(),
 ): RemoteViews {
     val scale = preferences.getWidgetTextScale(widgetId)
     val weekDayName = jdn.weekDay.title
@@ -1323,7 +1325,7 @@ fun create2x2RemoteViews(
 
     setEventsInWidget(context.resources, jdn, remoteViews, R.id.holiday_2x2, R.id.event_2x2)
 
-    val owghat = getOwghat(context, prayTimes, clock)
+    val owghat = getOwghat(context, prayTimes, clock, now)
     if (OWGHAT_KEY in whatToShowOnWidgets && owghat.isNotEmpty()) {
         remoteViews.setTextViewText(R.id.times_2x2, owghat)
         remoteViews.setViewVisibility(R.id.times_2x2, View.VISIBLE)
@@ -1380,9 +1382,10 @@ fun create4x2RemoteViews(
     jdn: Jdn,
     date: AbstractDate,
     clock: Clock,
-    prayTimes: PrayTimes?,
+    prayTimes: PrayerTimeTable?,
     preferences: SharedPreferences,
     widgetId: Int,
+    now: Long = prayTimes?.instantForClock(clock) ?: System.currentTimeMillis(),
 ): RemoteViews {
     val scale = preferences.getWidgetTextScale(widgetId)
     val weekDayName = jdn.weekDay.title
@@ -1440,9 +1443,8 @@ fun create4x2RemoteViews(
 
     if (prayTimes != null && OWGHAT_KEY in whatToShowOnWidgets) {
         // Set text of owghats
-        val owghats = widget4x2TimesViewsIds.zip(
-            timesToShow(clock, prayTimes),
-        ) { textHolderViewId, prayTime ->
+        val visibleTimes = timesToShow(now, prayTimes)
+        val owghats = widget4x2TimesViewsIds.zip(visibleTimes) { textHolderViewId, prayTime ->
             val timeClock = prayTimes[prayTime]
             remoteViews.setTextViewText(
                 textHolderViewId,
@@ -1454,9 +1456,11 @@ fun create4x2RemoteViews(
             remoteViews.setupForegroundTextColors(textHolderViewId)
             Triple(textHolderViewId, prayTime.stringResId, timeClock)
         }
-        val [nextViewId, nextOwghatId, timeClock] = owghats.firstOrNull { [_, _, timeClock] ->
-            timeClock > clock
-        } ?: owghats[0]
+        val next = prayTimes.nextOccurrence(now, visibleTimes)
+        val nextIndex = next?.prayer?.let { prayer ->
+            visibleTimes.indexOf(prayer).takeIf { index -> index >= 0 }
+        } ?: 0
+        val [nextViewId, nextOwghatId, timeClock] = owghats[nextIndex]
 
         owghats.forEach { [viewId] ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) remoteViews.setAlpha(viewId, 1f)
@@ -1470,12 +1474,16 @@ fun create4x2RemoteViews(
             } else remoteViews.setupForegroundTextColors(viewId)
         }
 
-        val difference = timeClock - clock
+        val difference = next?.let { occurrence ->
+            Clock((occurrence.instantMillis - now) / 3_600_000.0)
+        } ?: (timeClock - clock).let {
+            if (it.value < .0) it + Clock(24.0) else it
+        }
         remoteViews.setTextViewText(
             R.id.textPlaceholder2_4x2,
             context.getString(
                 com.byagowi.persiancalendar.shared.R.string.n_till,
-                (if (difference.value < .0) difference + Clock(24.0) else difference).asRemainingTime(
+                difference.asRemainingTime(
                     context.resources, short = language.isTamil,
                 ),
                 context.getString(nextOwghatId),
@@ -1606,11 +1614,14 @@ fun createWeekViewRemoteViews(
 private fun SharedPreferences.getWidgetTextScale(widgetId: Int): Float =
     getFloat(PREF_WIDGET_TEXT_SCALE + widgetId, DEFAULT_WIDGET_TEXT_SCALE)
 
-private fun timesToShow(clock: Clock, prayTimes: PrayTimes): List<PrayTime> {
-    return if (calculationMethod.isJafari) {
-        if (clock.value in prayTimes.dhuhr..prayTimes.isha) {
-            PrayTime.timesBetweenDhuhrAndIshaForJafari
-        } else PrayTime.timesNotBetweenDhuhrAndIshaForJafari
+private fun timesToShow(now: Long, prayTimes: PrayerTimeTable): List<PrayTime> {
+    return if (prayTimes.calculationMethod.isJafari) {
+        val dhuhr = prayTimes.occurrences[PrayTime.DHUHR]
+        val isha = prayTimes.occurrences[PrayTime.ISHA]
+        val betweenDhuhrAndIsha = dhuhr != null && isha != null &&
+            now >= dhuhr.instantMillis && now < isha.instantMillis
+        if (betweenDhuhrAndIsha) PrayTime.timesBetweenDhuhrAndIshaForJafari
+        else PrayTime.timesNotBetweenDhuhrAndIshaForJafari
     } else PrayTime.athans
 }
 
@@ -1646,7 +1657,7 @@ private var latestPostedNotification: NotificationData? = null
 
 private fun updateNotification(
     context: Context, title: String, otherCalendarsDates: String?, jdn: Jdn, date: AbstractDate,
-    prayTimes: PrayTimes?, clock: Clock,
+    prayTimes: PrayerTimeTable?, clock: Clock, now: Long,
 ) {
     if (!isNotifyDate) {
         val notificationManager = context.getSystemService<NotificationManager>()
@@ -1659,19 +1670,18 @@ private fun updateNotification(
     val timesToShow = if (prayTimes != null && OWGHAT_KEY in whatToShowOnWidgets) {
         if (isLargeDayNumberOnNotification) listOf(
             PrayTime.FAJR, PrayTime.DHUHR, PrayTime.MAGHRIB,
-        ) else timesToShow(clock, prayTimes)
+        ) else timesToShow(now, prayTimes)
     } else null
 
-    val nextPrayTime =
-        if (prayTimes == null || timesToShow == null) null else timesToShow.map { it to prayTimes[it] }
-            .firstOrNull { [_, timeClock] -> timeClock > clock }?.first ?: timesToShow[0]
+    val nextPrayTime = if (prayTimes == null || timesToShow == null) null else
+        (prayTimes.nextOccurrence(now, timesToShow)?.prayer ?: timesToShow[0])
 
     val notificationData = NotificationData(
         title = title,
         otherCalendarsDates = otherCalendarsDates,
         jdn = jdn,
         date = date,
-        owghat = getOwghat(context, prayTimes, clock),
+        owghat = getOwghat(context, prayTimes, clock, now),
         prayTimes = prayTimes,
         nextPrayTime = nextPrayTime,
         timesToShow = timesToShow,
@@ -1708,7 +1718,7 @@ private data class NotificationData(
     private val jdn: Jdn,
     private val date: AbstractDate,
     private val owghat: String,
-    private val prayTimes: PrayTimes?,
+    private val prayTimes: PrayerTimeTable?,
     private val nextPrayTime: PrayTime?,
     private val timesToShow: List<PrayTime>?,
     private val isRtl: Boolean,

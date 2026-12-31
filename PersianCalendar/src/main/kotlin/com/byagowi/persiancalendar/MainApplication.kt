@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import com.byagowi.persiancalendar.global.initGlobal
 import com.byagowi.persiancalendar.service.BroadcastReceivers
+import com.byagowi.persiancalendar.ui.registerDynamicShortcuts
 import com.byagowi.persiancalendar.utils.update
 
 class MainApplication : Application() {
@@ -19,6 +20,7 @@ class MainApplication : Application() {
         }
         com.byagowi.persiancalendar.utils.isDebugBuild = BuildConfig.DEVELOPMENT
         initGlobal(this) // mostly used for things should be provided in locale level
+        registerDynamicShortcuts(this)
         update(this, true)
 
         val intentFilter = IntentFilter().apply {

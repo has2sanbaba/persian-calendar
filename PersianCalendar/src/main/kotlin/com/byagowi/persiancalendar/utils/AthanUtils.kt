@@ -1,47 +1,41 @@
 package com.byagowi.persiancalendar.utils
 
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.RawRes
 import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.workDataOf
 import com.byagowi.persiancalendar.ALARMS_BASE_ID
 import com.byagowi.persiancalendar.ALARM_TAG
 import com.byagowi.persiancalendar.BROADCAST_ALARM
+import com.byagowi.persiancalendar.KEY_EXTRA_CALCULATION_KEY
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_DAY
+import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_INSTANT
 import com.byagowi.persiancalendar.KEY_EXTRA_PRAYER_TIME
 import com.byagowi.persiancalendar.LAST_PLAYED_ATHAN_JDN
 import com.byagowi.persiancalendar.LAST_PLAYED_ATHAN_KEY
+import com.byagowi.persiancalendar.LOG_TAG
 import com.byagowi.persiancalendar.PREF_ATHAN_ALARM
 import com.byagowi.persiancalendar.PREF_ATHAN_GAP
 import com.byagowi.persiancalendar.PREF_ATHAN_URI
 import com.byagowi.persiancalendar.R
 import com.byagowi.persiancalendar.entities.Jdn
 import com.byagowi.persiancalendar.entities.PrayTime
-import com.byagowi.persiancalendar.entities.PrayTime.Companion.get
 import com.byagowi.persiancalendar.entities.toGregorianCalendar
-import com.byagowi.persiancalendar.entities.today
 import com.byagowi.persiancalendar.global.coordinates
-import com.byagowi.persiancalendar.service.AlarmWorker
 import com.byagowi.persiancalendar.service.BroadcastReceivers
 import com.byagowi.persiancalendar.service.startAthanNotification
 import java.util.GregorianCalendar
-import java.util.concurrent.TimeUnit
-import kotlin.math.abs
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 // https://stackoverflow.com/a/69505596
@@ -55,34 +49,62 @@ fun getAthanUri(context: Context): Uri =
     (context.preferences.getString(PREF_ATHAN_URI, null)?.takeIf { it.isNotEmpty() }
         ?: context.resources.getRawUri(R.raw.special)).toUri()
 
+/** Manual preview entry point. Scheduled delivery must use [startScheduledAthan]. */
 fun startAthan(context: Context, prayTime: PrayTime, intendedTime: Long?, prayerDay: Jdn? = null) {
-    debugLog("Alarms: startAthan for $prayTime")
-    if (intendedTime == null) return startAthanBody(context, prayTime)
-    // if alarm is off by 15 minutes, just skip
-    if (abs(System.currentTimeMillis() - intendedTime).milliseconds > 15.minutes) {
-        debugLog("Alarms: skipped $prayTime for being far")
+    if (intendedTime != null || prayerDay != null) {
+        // Old alarms did not carry an occurrence identity. Never play one speculatively.
+        debugLog("Alarms: rejected a legacy scheduled delivery without an occurrence key")
         return
     }
+    startAthanBody(context, prayTime)
+}
 
-    // If at the of being is disabled by user, skip
-    if (prayTime !in getEnabledAlarms(context)) {
-        debugLog("Alarms: skipped $prayTime for being not enabled")
+fun startScheduledAthan(
+    context: Context,
+    prayTime: PrayTime,
+    intendedTime: Long?,
+    prayerDay: Jdn?,
+    prayerInstant: Long?,
+    calculationKey: String?,
+) {
+    if (intendedTime == null || prayerDay == null || prayerInstant == null || calculationKey == null) {
+        debugLog("Alarms: rejected an incomplete scheduled delivery")
         return
     }
-
-    // Cancellation can race with an alarm or worker already dispatched at the old location.
-    if (prayerDay != null) {
-        val times = coordinates?.calculatePrayTimes(prayerDay.toGregorianCalendar()) ?: return
-        if (!times[prayTime].value.isFinite()) return
+    if (prayTime !in getEnabledAlarms(context)) return
+    val location = coordinates ?: return
+    val gap = currentAthanGapMillis(context)
+    val table = location.calculatePrayTimes(prayerDay.toGregorianCalendar())
+    val occurrence = table.occurrences[prayTime]
+    val expectedKey = occurrence?.let { alarmCalculationKey(table, it, gap) }
+    if (occurrence == null || expectedKey != calculationKey ||
+        prayerInstant != occurrence.instantMillis || intendedTime != occurrence.instantMillis - gap
+    ) {
+        // The location, zone, method, gap, or calculation date changed. Do not play a stale alarm.
+        debugLog("Alarms: rejected a stale occurrence and rescheduling")
+        runCatching { scheduleAlarms(context.applicationContext) }.onFailure(logException)
+        return
     }
-
-    // skips if already called through either WorkManager or AlarmManager
-    val day = prayerDay ?: Jdn.today()
     val delivered = context.getSharedPreferences("delivered-prayers", Context.MODE_PRIVATE)
-    if (claimPrayer(delivered, context.preferences, prayTime, day)) startAthanBody(
-        context,
-        prayTime,
-    )
+    if (claimOccurrence(delivered, context.preferences, occurrence)) {
+        startAthanBody(context, prayTime, table, occurrence)
+    }
+    // A one-shot alarm is consumed when it fires. Arm the next occurrence immediately instead
+    // of waiting for the hourly update; duplicate deliveries still refresh the schedule.
+    runCatching { scheduleAlarms(context.applicationContext) }.onFailure(logException)
+}
+
+private fun startAthanBody(
+    context: Context,
+    prayTime: PrayTime,
+    table: PrayerTimeTable? = null,
+    occurrence: PrayerOccurrence? = null,
+) {
+    val calculation = table ?: coordinates?.calculatePrayTimes()
+    val resolvedOccurrence = occurrence ?: calculation?.occurrences?.get(prayTime)
+    runCatching {
+        startAthanNotification(context, prayTime, calculation, resolvedOccurrence)
+    }.onFailure(logException)
 }
 
 @Synchronized
@@ -100,8 +122,22 @@ internal fun claimPrayer(
     return true
 }
 
-private fun startAthanBody(context: Context, prayTime: PrayTime) {
-    runCatching { startAthanNotification(context, prayTime) }.onFailure(logException)
+@Synchronized
+internal fun claimOccurrence(
+    delivered: SharedPreferences,
+    previous: SharedPreferences,
+    occurrence: PrayerOccurrence,
+): Boolean {
+    val key = "occurrence:${occurrence.identity}"
+    if (delivered.getBoolean(key, false)) return false
+    // Honor the old single-prayer/day marker during the transition from the previous scheduler.
+    if (delivered.getJdnOrNull(occurrence.prayer.name) == occurrence.calculationDay) return false
+    if (occurrence.prayer.name !in delivered &&
+        previous.getString(LAST_PLAYED_ATHAN_KEY, null) == occurrence.prayer.name &&
+        previous.getJdnOrNull(LAST_PLAYED_ATHAN_JDN) == occurrence.calculationDay
+    ) return false
+    delivered.edit { putBoolean(key, true) }
+    return true
 }
 
 fun getEnabledAlarms(context: Context): Set<PrayTime> {
@@ -112,104 +148,143 @@ fun getEnabledAlarms(context: Context): Set<PrayTime> {
 
 internal fun Double?.validAthanGap() = this?.takeIf { it in -1440.0..1440.0 }
 
+private fun currentAthanGapMillis(context: Context): Long =
+    (context.preferences.getString(PREF_ATHAN_GAP, null)?.toDoubleOrNull().validAthanGap()
+        ?: .0).minutes.inWholeMilliseconds
+
+private fun alarmCalculationKey(
+    table: PrayerTimeTable,
+    occurrence: PrayerOccurrence,
+    gapMillis: Long,
+) = "${table.calculationKey()}|${occurrence.identity}|gap=$gapMillis"
+
+private data class PendingAlarm(
+    val table: PrayerTimeTable,
+    val occurrence: PrayerOccurrence,
+    val triggerMillis: Long,
+    val calculationKey: String,
+)
+
 @Synchronized
 fun scheduleAlarms(context: Context) {
     val enabledAlarms = getEnabledAlarms(context)
-    val scheduleState = context.getSharedPreferences("scheduled-prayers", Context.MODE_PRIVATE)
-    // Older versions assigned these same numeric slots by selection order.
-    val previousSlots = scheduleState.getStringSet("slots", null)
-        ?: PrayTime.entries.indices.map(Int::toString).toSet()
-    val scheduledSlots = mutableSetOf<String>()
-    val athanGap =
-        (context.preferences.getString(PREF_ATHAN_GAP, null)?.toDoubleOrNull().validAthanGap()
-            ?: .0).minutes.inWholeMilliseconds
-
     val location = coordinates
-    val now = GregorianCalendar()
-    val pending = enabledAlarms.toMutableSet()
-    // Offsets can move a prayer across midnight in either direction.
-    val date = GregorianCalendar(now.timeZone).apply {
-        timeInMillis = now.timeInMillis
-        add(GregorianCalendar.DATE, -1)
-    }
-    for (dayOffset in 0..<4) {
-        if (pending.isEmpty() || location == null) break
-        val times = location.calculatePrayTimes(date)
-        val offset = date.prayTimeOffsetMillis()
-        enabledAlarms.forEach { prayer ->
-            if (prayer !in pending || !times[prayer].value.isFinite()) return@forEach
-            val trigger = prayTimeInMillis(date, times[prayer], offset) - athanGap
-            if (trigger >= now.timeInMillis) {
-                scheduleAlarm(context, prayer, trigger, prayer.ordinal, Jdn(date.toCivilDate()))
-                scheduledSlots += prayer.ordinal.toString()
-                pending.remove(prayer)
-            }
+    val gapMillis = currentAthanGapMillis(context)
+    val nowCalendar = prayerTimeCalendar()
+    val now = nowCalendar.timeInMillis
+    val candidates = mutableMapOf<PrayTime, PendingAlarm>()
+    val seenOccurrences = mutableSetOf<String>()
+
+    if (location != null) {
+        // Include the previous calculation date: high-latitude Isha can belong to the next day,
+        // while a wrapped Fajr/Im sak can belong to the preceding solar cycle.
+        val date = prayerTimeCalendar().apply {
+            timeInMillis = now
+            add(GregorianCalendar.DATE, -1)
         }
-        date.add(GregorianCalendar.DATE, 1)
+        repeat(5) {
+            val table = location.calculatePrayTimes(date)
+            for (prayer in enabledAlarms) {
+                val occurrence = table.occurrences[prayer] ?: continue
+                val trigger = occurrence.instantMillis - gapMillis
+                if (trigger < now) continue
+                // Adjacent calculation dates can describe the same absolute occurrence.
+                if (!seenOccurrences.add("${prayer.name}:${occurrence.instantMillis}")) continue
+                val candidate = PendingAlarm(
+                    table = table,
+                    occurrence = occurrence,
+                    triggerMillis = trigger,
+                    calculationKey = alarmCalculationKey(table, occurrence, gapMillis),
+                )
+                val previous = candidates[prayer]
+                if (previous == null || trigger < previous.triggerMillis) candidates[prayer] = candidate
+            }
+            date.add(GregorianCalendar.DATE, 1)
+        }
     }
+
+    // Remove WorkManager entries created by older versions. Real Athan delivery is AlarmManager-only.
+    PrayTime.entries.forEach { prayer ->
+        WorkManager.getInstance(context).cancelUniqueWork(ALARM_TAG + prayer.ordinal)
+    }
+
     val manager = context.getSystemService<AlarmManager>()
-    for (slot in previousSlots - scheduledSlots) {
-        WorkManager.getInstance(context).cancelUniqueWork(ALARM_TAG + slot)
-        val intent = Intent(context, BroadcastReceivers::class.java).setAction(BROADCAST_ALARM)
-        PendingIntent.getBroadcast(
-            context, ALARMS_BASE_ID + slot.toInt(), intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-        )?.let { manager?.cancel(it) }
+    for (prayer in PrayTime.entries) {
+        if (candidates[prayer] == null) cancelAlarm(context, manager, prayer.ordinal)
     }
+
+    val scheduledSlots = mutableSetOf<String>()
+    for ((prayer, candidate) in candidates) {
+        val result = scheduleAlarm(context, manager, prayer, candidate)
+        if (result?.mode != null) scheduledSlots += prayer.ordinal.toString()
+        if (result == null || result.mode != ExactAlarmMode.EXACT || result.error != null) {
+            Log.w(LOG_TAG, "Athan alarm is using an inexact fallback or needs retry")
+            startWorker(context.applicationContext)
+        }
+    }
+
+    val scheduleState = context.getSharedPreferences("scheduled-prayers", Context.MODE_PRIVATE)
+    val previousSlots = scheduleState.getStringSet("slots", null)
     if ("slots" !in scheduleState || scheduledSlots != previousSlots) {
         scheduleState.edit { putStringSet("slots", scheduledSlots) }
     }
 }
 
+private fun cancelAlarm(context: Context, manager: AlarmManager?, prayerOrdinal: Int) {
+    val intent = Intent(context, BroadcastReceivers::class.java).setAction(BROADCAST_ALARM)
+    PendingIntentCompat.noCreate(context, prayerOrdinal, intent)?.let { manager?.cancel(it) }
+}
+
+/** Small wrapper keeps PendingIntent flags in one place and makes cancellation explicit. */
+private object PendingIntentCompat {
+    fun noCreate(context: Context, prayerOrdinal: Int, intent: Intent) =
+        android.app.PendingIntent.getBroadcast(
+            context,
+            ALARMS_BASE_ID + prayerOrdinal,
+            intent,
+            android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+}
+
 private fun scheduleAlarm(
     context: Context,
+    manager: AlarmManager?,
     prayTime: PrayTime,
-    timeInMillis: Long,
-    i: Int,
-    prayerDay: Jdn,
-) {
-    val remainedMillis = timeInMillis - System.currentTimeMillis()
-    debugLog("Alarms: $prayTime in ${remainedMillis / 60000} minutes")
-    if (remainedMillis < 0) return // Don't set alarm in past
-
-    // Schedule in both alarmmanager and workmanager, startAthan has the logic to skip duplicated calls
-    run {
-        val workerInputData = workDataOf(
-            KEY_EXTRA_PRAYER_TIME to timeInMillis,
-            KEY_EXTRA_PRAYER_DAY to prayerDay.value,
-            KEY_EXTRA_PRAYER to prayTime.name,
-        )
-        val alarmWorker = OneTimeWorkRequestBuilder<AlarmWorker>()
-            .setInitialDelay(remainedMillis, TimeUnit.MILLISECONDS)
-            .setInputData(workerInputData)
-            .build()
-        WorkManager.getInstance(context)
-            .beginUniqueWork(ALARM_TAG + i, ExistingWorkPolicy.REPLACE, alarmWorker)
-            .enqueue()
-    }
-
-    val am = context.getSystemService<AlarmManager>() ?: return
-    val pendingIntent = PendingIntent.getBroadcast(
-        context, ALARMS_BASE_ID + i,
+    candidate: PendingAlarm,
+): ExactAlarmScheduleResult? {
+    if (manager == null) return null
+    val remainedMillis = candidate.triggerMillis - System.currentTimeMillis()
+    if (remainedMillis < 0) return null
+    debugLog("Alarms: ${prayTime.name} in ${remainedMillis / 60000} minutes")
+    val pendingIntent = android.app.PendingIntent.getBroadcast(
+        context,
+        ALARMS_BASE_ID + prayTime.ordinal,
         Intent(context, BroadcastReceivers::class.java)
             .putExtra(KEY_EXTRA_PRAYER, prayTime.name)
-            .putExtra(KEY_EXTRA_PRAYER_TIME, timeInMillis)
-            .putExtra(KEY_EXTRA_PRAYER_DAY, prayerDay.value)
+            .putExtra(KEY_EXTRA_PRAYER_TIME, candidate.triggerMillis)
+            .putExtra(KEY_EXTRA_PRAYER_DAY, candidate.occurrence.calculationDay.value)
+            .putExtra(KEY_EXTRA_PRAYER_INSTANT, candidate.occurrence.instantMillis)
+            .putExtra(KEY_EXTRA_CALCULATION_KEY, candidate.calculationKey)
             .setAction(BROADCAST_ALARM),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
     )
-    scheduleWithExactAlarmFallback(
-        canScheduleExact = { AlarmManagerCompat.canScheduleExactAlarms(am) },
+    val result = scheduleWithExactAlarmFallback(
+        canScheduleExact = { AlarmManagerCompat.canScheduleExactAlarms(manager) },
         scheduleExact = {
             AlarmManagerCompat.setExactAndAllowWhileIdle(
-                am, AlarmManager.RTC_WAKEUP, timeInMillis, pendingIntent,
+                manager, AlarmManager.RTC_WAKEUP, candidate.triggerMillis, pendingIntent,
             )
         },
         scheduleInexact = {
             AlarmManagerCompat.setAndAllowWhileIdle(
-                am, AlarmManager.RTC_WAKEUP, timeInMillis, pendingIntent,
+                manager, AlarmManager.RTC_WAKEUP, candidate.triggerMillis, pendingIntent,
             )
         },
-        onPermissionFailure = logException,
+        onPermissionFailure = {
+            Log.w(LOG_TAG, "Exact alarm access is unavailable; using an inexact fallback")
+        },
+        onFailure = logException,
     )
+    if (result.mode == null) manager.cancel(pendingIntent)
+    return result
 }

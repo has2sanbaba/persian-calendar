@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.byagowi.persiancalendar.SHARED_CONTENT_KEY_TIMES_ITEM
-import com.byagowi.persiancalendar.entities.Clock
 import com.byagowi.persiancalendar.entities.PrayTime
 import com.byagowi.persiancalendar.entities.PrayTime.Companion.get
 import com.byagowi.persiancalendar.global.calculationMethod
@@ -33,15 +32,13 @@ import com.byagowi.persiancalendar.ui.utils.ItemWidth
 import com.byagowi.persiancalendar.ui.utils.appBoundsTransform
 import com.byagowi.persiancalendar.ui.utils.isLandscape
 import com.byagowi.persiancalendar.utils.getEnabledAlarms
-import com.byagowi.persiancalendar.utils.toGregorianCalendar
-import io.github.persiancalendar.praytimes.PrayTimes
+import com.byagowi.persiancalendar.utils.PrayerTimeTable
 import org.jetbrains.compose.resources.stringResource
-import java.util.Date
 
 @Composable
 fun SharedTransitionScope.Times(
     isExpanded: Boolean,
-    prayTimes: PrayTimes,
+    prayTimes: PrayerTimeTable,
     now: Long,
     isToday: Boolean,
     modifier: Modifier = Modifier,
@@ -103,13 +100,11 @@ fun SharedTransitionScope.Times(
     }
 }
 
-private fun PrayTimes.getNextTime(
+private fun PrayerTimeTable.getNextTime(
     now: Long, timeIds: List<PrayTime>, isExpanded: Boolean, isJafari: Boolean,
 ): PrayTime {
-    val clock = Clock(Date(now).toGregorianCalendar())
-    return timeIds.firstOrNull {
-        (isExpanded || it.isAlwaysShown(isJafari)) && this[it] > clock
-    } ?: run {
+    val visibleTimes = timeIds.filter { isExpanded || it.isAlwaysShown(isJafari) }
+    return nextOccurrence(now, visibleTimes)?.prayer ?: run {
         if (isExpanded) PrayTime.entries[0]
         else PrayTime.entries.firstOrNull { it.isAlwaysShown(isJafari) } ?: PrayTime.FAJR
     }

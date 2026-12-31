@@ -25,8 +25,8 @@ internal fun requestExactAlarmAccess(context: Context) {
 }
 
 internal fun rescheduleAlarmsWithExactAccess(context: Context) {
-    // Recheck even after the grant broadcast: access may already have been revoked.
-    if (!canScheduleExactAlarms(context)) return
-    // Do not use update(false): its same-day cache skips scheduling after a grant.
+    // Recheck on both grant and revoke. scheduleAlarms chooses an explicit inexact fallback
+    // when exact access is absent, so revocation must not leave the old exact alarm behind.
     runCatching { scheduleAlarms(context.applicationContext) }.onFailure(logException)
+    startWorker(context.applicationContext)
 }

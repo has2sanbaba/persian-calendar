@@ -11,7 +11,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
-        applicationId = "com.byagowi.persiancalendar"
+        applicationId = "com.has2sanbaba.persiancalendar"
         minSdk { version = release(26) }
         targetSdk { version = release(36) }
         versionCode = 53

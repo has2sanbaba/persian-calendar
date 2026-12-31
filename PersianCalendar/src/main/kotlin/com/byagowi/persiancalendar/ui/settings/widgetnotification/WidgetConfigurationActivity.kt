@@ -84,7 +84,7 @@ class Widget2x2ConfigurationActivity : BaseWidgetConfigurationActivity() {
         )
         return create2x2RemoteViews(
             this, size, jdn, today, widgetTitle, subtitle, prayTimes,
-            clock, preferences, appWidgetId,
+            clock, preferences, appWidgetId, System.currentTimeMillis(),
         )
     }
 
@@ -109,6 +109,7 @@ class Widget4x2ConfigurationActivity : BaseWidgetConfigurationActivity() {
             coordinates?.calculatePrayTimes(),
             preferences,
             appWidgetId,
+            System.currentTimeMillis(),
         )
     }
 
